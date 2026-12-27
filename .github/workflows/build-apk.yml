@@ -17,22 +17,79 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Prepare project source
+      - name: Extract and prepare project source
         run: |
           set -euo pipefail
-          ls -la
 
-          if [ ! -f "gradlew" ]; then
-            SUBDIR=$(find . -maxdepth 3 -name "gradlew" -type f -exec dirname {} \; | head -n 1 || true)
-            if [ -n "${SUBDIR:-}" ]; then
-              echo "Found project inside: $SUBDIR"
-              cd "$SUBDIR"
+          ZIP_PATH=$(find . -maxdepth 2 -iname "*kala-browser*.zip" -type f | head -n 1 || true)
+          if [ -z "${ZIP_PATH:-}" ]; then
+            ZIP_PATH=$(find . -maxdepth 2 -iname "*.zip" -type f | head -n 1 || true)
+          fi
+
+          if [ -n "${ZIP_PATH:-}" ]; then
+            echo "Extracting ZIP: $ZIP_PATH"
+            rm -rf extracted
+            mkdir -p extracted
+            unzip -q "$ZIP_PATH" -d extracted
+
+            if [ -f "extracted/gradlew" ]; then
+              SRC_DIR="extracted"
             else
-              echo "Error: gradlew not found in animated-winner repository."
+              SRC_DIR=$(find extracted -maxdepth 4 -name "gradlew" -type f -exec dirname {} \; | head -n 1 || true)
+            fi
+
+            if [ -z "${SRC_DIR:-}" ] || [ ! -f "$SRC_DIR/gradlew" ]; then
+              echo "Error: gradlew not found inside $ZIP_PATH"
+              find extracted -maxdepth 3
               exit 1
             fi
+
+            rsync -a --exclude='.git' --exclude='.github' "$SRC_DIR/" ./
           fi
+
+          if [ ! -f "gradlew" ]; then
+            echo "Error: gradlew not found in repository or ZIP."
+            ls -la
+            exit 1
+          fi
+
           chmod +x gradlew
+
+          mkdir -p app
+          if [ ! -f "app/google-services.json" ]; then
+            cat << 'EOF' > app/google-services.json
+          {
+            "project_info": {
+              "project_number": "123456789012",
+              "firebase_url": "https://kala-browser-dummy.firebaseio.com",
+              "project_id": "kala-browser-dummy",
+              "storage_bucket": "kala-browser-dummy.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:123456789012:android:1234567890abcdef",
+                  "android_client_info": {
+                    "package_name": "com.aistudio.kalabrowser.qvmnkp"
+                  }
+                },
+                "oauth_client": [],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyDummyKeyForBuildOnly1234567890"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": []
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -40,6 +97,12 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
           cache: 'gradle'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          yes | sdkmanager --licenses --sdk_root="$SDK_ROOT" >/dev/null || true
 
       - name: Build Debug APK
         run: |
@@ -51,7 +114,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: animated-winner-debug-apk
+          name: kala-browser-debug-apk
           path: "**/build/outputs/apk/**/*.apk"
           if-no-files-found: error
           retention-days: 14
