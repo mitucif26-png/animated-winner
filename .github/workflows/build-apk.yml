@@ -1,13 +1,9 @@
-name: Build Android APK
+name: Build APK
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-
-permissions:
-  contents: read
+    branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
   build-apk:
@@ -15,116 +11,27 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Extract and prepare project source
-        run: |
-          set -euo pipefail
-
-          ZIP_PATH=$(find . -maxdepth 2 -iname "*kala-browser*.zip" -type f | head -n 1 || true)
-          if [ -z "${ZIP_PATH:-}" ]; then
-            ZIP_PATH=$(find . -maxdepth 2 -iname "*.zip" -type f | head -n 1 || true)
-          fi
-
-          if [ -n "${ZIP_PATH:-}" ]; then
-            echo "Extracting ZIP: $ZIP_PATH"
-            rm -rf extracted
-            mkdir -p extracted
-            unzip -q "$ZIP_PATH" -d extracted
-
-            if [ -f "extracted/gradlew" ]; then
-              SRC_DIR="extracted"
-            else
-              SRC_DIR=$(find extracted -maxdepth 4 -name "gradlew" -type f -exec dirname {} \; | head -n 1 || true)
-            fi
-
-            if [ -z "${SRC_DIR:-}" ] || [ ! -f "$SRC_DIR/gradlew" ]; then
-              echo "Error: gradlew not found inside $ZIP_PATH"
-              exit 1
-            fi
-
-            rsync -a --exclude='.git' --exclude='.github' "$SRC_DIR/" ./
-          fi
-
-          if [ ! -f "gradlew" ]; then
-            echo "Error: gradlew not found in repository or ZIP."
-            exit 1
-          fi
-
-          chmod +x gradlew
-
-          mkdir -p app
-          if [ ! -f "app/google-services.json" ]; then
-            cat << 'EOF' > app/google-services.json
-          {
-            "project_info": {
-              "project_number": "123456789012",
-              "firebase_url": "https://kala-browser-dummy.firebaseio.com",
-              "project_id": "kala-browser-dummy",
-              "storage_bucket": "kala-browser-dummy.appspot.com"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:123456789012:android:1234567890abcdef",
-                  "android_client_info": {
-                    "package_name": "com.aistudio.kalabrowser.qvmnkp"
-                  }
-                },
-                "oauth_client": [],
-                "api_key": [
-                  {
-                    "current_key": "AIzaSyDummyKeyForBuildOnly1234567890"
-                  }
-                ],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": []
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }
-          EOF
-          fi
+        uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
-          cache: 'gradle'
+          cache: gradle
 
-      - name: Accept Android SDK Licenses
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
-          yes | sdkmanager --licenses --sdk_root="$SDK_ROOT" >/dev/null || true
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: |
-          set -euo pipefail
-          set +e
-          ./gradlew assembleDebug --no-daemon --console=plain --warning-mode=none > build.log 2>&1
-          EXIT_CODE=$?
-          set -e
-
-          if [ $EXIT_CODE -ne 0 ]; then
-            echo "=== MAIN ERRORS ==="
-            grep -E "FAILURE:|Caused by:|Execution failed|e: |error:|A problem occurred" build.log | head -n 40 || true
-            echo "=== LAST 40 LINES ==="
-            tail -n 40 build.log
-            exit $EXIT_CODE
-          fi
-
-          echo "--- Generated APKs ---"
-          find . -path "*/build/outputs/apk/*.apk" -o -path "*/build/outputs/apk/*/*.apk"
+        run: ./gradlew assembleDebug --stacktrace --info
 
       - name: Upload APK artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: kala-browser-debug-apk
-          path: "**/build/outputs/apk/**/*.apk"
-          if-no-files-found: error
-          retention-days: 14
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
