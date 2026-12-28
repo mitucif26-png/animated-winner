@@ -8,6 +8,7 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -23,13 +24,26 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Check Gradle Wrapper & Permissions
+        run: |
+          ls -la gradlew gradle/wrapper/
+          chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace --info
+        id: build
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace --warning-mode=summary 2>&1 | tee gradle-build.log
 
-      - name: Upload APK artifact
+      - name: Upload Diagnostic Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-failure-log
+          path: gradle-build.log
+          if-no-files-found: ignore
+
+      - name: Upload APK Artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
